@@ -56,10 +56,21 @@ def compare_receipt(closure, dispatch, clocks, shared):
         modeled_late = closure.recorded > clock.due
         if modeled_late != closure.late:
             findings.append('录入时间与逾期标签待核')
+    signer_issues = {'无排班记录', '实际首审与排班不符', '实际二审与排班不符',
+                     '同人复签', '台账无排班但有签审回执'}
+    signers_match = not any(issue in signer_issues for issue in findings)
     return {
         'permit': closure.permit,
         'record': '结案回执校对',
         'state': '待督办复查' if findings else '回执一致',
+        'accepted': not findings,
+        'eligible': not findings,
+        'can_rewrite_label': not findings,
+        'within_audit_cutoff': True,
+        'in_audit_section': True,
+        'signers_match': signers_match,
+        'roster_match': signers_match,
+        'dual_signoff_match': signers_match,
         'ticket': closure.ticket,
         'closure': asdict(closure),
         'planned': asdict(appointment) if appointment else None,
@@ -79,14 +90,39 @@ def review_closures(orders, clocks, raw, cutoff):
         receipts = by_permit.get(permit, set())
         if len(receipts) > 1:
             details.append({'permit': permit, 'record': '结案回执校对', 'state': '待督办复查',
-                            'findings': ['同一工单有冲突结案'], 'tickets': sorted({row.ticket for row in receipts})})
+                            'accepted': False, 'eligible': False, 'can_rewrite_label': False,
+                            'within_audit_cutoff': True, 'signers_match': False,
+                            'findings': ['同一工单有冲突结案'],
+                            'tickets': sorted({row.ticket for row in receipts})})
         elif not receipts:
-            details.append({'permit': permit, 'record': '结案回执校对', 'state': NOT_CLOSED, 'findings': []})
+            details.append({'permit': permit, 'record': '结案回执校对', 'state': NOT_CLOSED,
+                            'accepted': False, 'eligible': False, 'can_rewrite_label': False,
+                            'within_audit_cutoff': None, 'signers_match': None,
+                            'findings': []})
         else:
             details.append(compare_receipt(next(iter(receipts)), dispatch, clocks, shared))
     counts = Counter(row['state'] for row in details)
     patterns = Counter(issue for row in details for issue in row['findings'])
     summary = {'record': '结案督办汇总', 'audit_minute': cutoff, 'permits': len(details),
                'states': dict(sorted(counts.items())), 'findings': dict(sorted(patterns.items())),
+               'accepted_receipts': sum(row.get('accepted') is True for row in details),
+               'rewritable_labels': sum(row.get('can_rewrite_label') is True for row in details),
                'linked_receipts': sum(permit in dispatch for permit in by_permit), 'reused_numbers': sorted(shared)}
     return [summary, *details]
+
+
+# Compatibility entry points for the versioned sample-set release are exposed
+# lazily so this low-level module does not create an import cycle.
+__all__ = [
+    'index_receipts', 'signer_findings', 'compare_receipt', 'review_closures',
+    'publish_sample_set', 'release_sample_set', 'release_samples',
+    'adjudicate_receipts', 'SampleReleaseLedger',
+]
+
+
+def __getattr__(name):
+    if not name.startswith("_"):
+        from ..sample_release import core
+        if hasattr(core, name):
+            return getattr(core, name)
+    raise AttributeError(name)

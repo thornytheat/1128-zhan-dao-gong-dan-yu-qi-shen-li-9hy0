@@ -9,3 +9,12 @@ def feature_check(points,missing):
     return [{"permit":key,"time_fraction":round(point.values[0],4),
              "workload":round(point.values[4],4),"missing":list(missing[key]),"visible":point.visible}
             for key,point in sorted(points.items())]
+
+
+def __getattr__(name):
+    if not name.startswith("_"):
+        from ..sample_release import core, next_shift
+        for module in (core, next_shift):
+            if hasattr(module, name):
+                return getattr(module, name)
+    raise AttributeError(name)

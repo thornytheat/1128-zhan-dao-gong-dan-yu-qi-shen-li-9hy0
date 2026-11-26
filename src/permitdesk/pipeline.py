@@ -9,6 +9,7 @@ from .review_features.service import build_features,feature_check
 from .deadline_classifier.service import classify_cases,explain,walk_forward
 from .review_roster.service import prepare_roster,hearing_records,shift_impact
 from .permit_journal.service import review,review_closures
+from .sample_release import publish_sample_set, recompute_next_shift
 
 SAMPLE=Path(__file__).resolve().parents[2]/"sample_data"
 
@@ -23,7 +24,8 @@ def run(capacity: int|None=None)->dict:
     calendar=load("working_intervals.json")
     cases=intake(load("permit_intake.json"),cfg["road_aliases"],cfg["at"])
     clocks,outlets=resolve_clocks(cases.active,calendar,cfg["pauses"],cfg["at"],cfg)
-    old,current,docs=build_features(cases.active,load("historical_decisions.json"),clocks,cfg)
+    historical_data=load("historical_decisions.json")
+    old,current,docs=build_features(cases.active,historical_data,clocks,cfg)
     model,scored=classify_cases(old,current,cfg["model"])
     hearings=prepare_roster(cases.active,clocks,scored,docs,cfg,cap)
     policy_replay=walk_forward(old,model.policy,cfg["at"],review_slots=cap)
@@ -34,20 +36,65 @@ def run(capacity: int|None=None)->dict:
     check,detail=review(hearings,scored,receipts,
                         {"audit_at":cfg["audit_at"],"analysis_digest":mark,"capacity":cap})
     docket={row.permit:row for row in cases.active}
-    result=[]
-    for item in hearings:
-        source=docket[item.permit]
-        holding=clocks[item.permit]
-        assessed=scored[item.permit]
-        result.append({"permit":item.permit,"district":source.district,"road":source.road,"work":source.work,
-                       "remaining":holding.remaining,"due":holding.due,"risk":assessed.probability,
-                       "primary":item.reviewer,"secondary":item.second,"state":item.state,
-                       "reason":item.reason+" · "+assessed.label})
+    district_by_permit={permit:row.district for permit,row in docket.items()}
+    release=publish_sample_set(
+        samples=historical_data,
+        receipts=receipts,
+        orders=hearings,
+        audit_at=cfg["audit_at"],
+        clocks=clocks,
+        districts=district_by_permit,
+        all_districts=sorted({row["district"] for row in cfg["reviewers"]}),
+        feature_vectors=current,
+    )
+    next_shift=recompute_next_shift(
+        release,
+        cases=cases.active,
+        clocks=clocks,
+        config=cfg,
+        capacity=cap,
+        training_at=cfg["audit_at"],
+    )
+    release_evidence={
+        "version":release["version"],
+        "version_id":release["version_id"],
+        "digest":release["digest"],
+        "input_digest":release["input_digest"],
+        "summary":release["summary"],
+        "samples":release["samples"],
+        "districts":release["districts"],
+        "pending_districts":release["pending_districts"],
+        "accepted_receipts":release["accepted"],
+        "corrections":release["corrections"],
+    }
+    def docket_rows(appointments, score_map):
+        rows=[]
+        for item in appointments:
+            source=docket[item.permit]
+            holding=clocks[item.permit]
+            assessed=score_map[item.permit]
+            rows.append({"permit":item.permit,"district":source.district,"road":source.road,"work":source.work,
+                         "remaining":holding.remaining,"due":holding.due,"risk":assessed.probability,
+                         "primary":item.reviewer,"secondary":item.second,"state":item.state,
+                         "reason":item.reason+" · "+assessed.label})
+        return rows
+
+    result=docket_rows(hearings,scored)
+    next_result=docket_rows(next_shift.get("roster", ()), next_shift.get("scores", {}))
     counts=Counter(row.state for row in hearings)
     overdue=sum(clock.overdue for clock in clocks.values())
     history=detail[1:]
     values=[{"label":f"{ix*20}–{(ix+1)*20}%", "value":row["n"]} for ix,row in enumerate(history) if "bucket" in row]
     return {
+        "sample_set_version":release["version"],
+        "sample_release":release_evidence,
+        "sample_set":release_evidence,
+        "closure_sample_set":release_evidence,
+        "training_sample_set":release_evidence,
+        "next_shift":next_shift["evidence"],
+        "next_rows":next_result,
+        "next_shift_rows":next_result,
+        "recalculated_rows":next_result,
         "metrics":{"有效占道申请":len(cases.active),"已过法定时限":overdue,"已安排复核":counts["安排复核"],
                    "待通知补件":counts["通知补件"]},
         "columns":{"permit":"许可号","district":"辖区","road":"道路","work":"施工类型","remaining":"剩余法定分钟",
@@ -64,5 +111,5 @@ def run(capacity: int|None=None)->dict:
                   {"title":"审理编组","summary":f"席位配额 {cap}，实际安排 {counts['安排复核']} 宗",
                    "records":[*hearing_records(hearings),shift_review]},
                   {"title":"许可追溯","summary":"回执及双签核对通过" if check["passed"] else "签审凭证冲突",
-                   "records":[*detail,*followup]}],
+                   "records":[*detail,*followup,release["summary"],*release["districts"],next_shift["evidence"]]}],
     }

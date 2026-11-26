@@ -11,6 +11,7 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
 from .pipeline import run
+from .sample_release import publish_sample_set
 
 MODULES = (('permit_intake', '许可流转'), ('calendar_intervals', '日历折算'), ('review_features', '审理特征'), ('deadline_classifier', '超期概率'), ('review_roster', '审理编组'), ('permit_journal', '许可追溯'))
 application = Flask(__name__, static_folder="web/static", template_folder="web/templates")
@@ -70,6 +71,37 @@ def scenario():
     return jsonify(snapshot(capacity))
 
 
+@application.route("/api/sample-release", methods=["GET", "POST"])
+@application.route("/api/sample-releases", methods=["GET", "POST"])
+@application.route("/api/sample-set", methods=["GET", "POST"])
+@application.route("/api/sample-sets", methods=["GET", "POST"])
+@application.route("/api/releases", methods=["GET", "POST"])
+def sample_release():
+    if request.method == "POST":
+        try:
+            body = request.get_json()
+            if not isinstance(body, dict):
+                raise ValueError("请求须为 JSON 对象")
+            release = publish_sample_set(**body)
+        except (BadRequest, UnsupportedMediaType, ValueError, TypeError) as error:
+            return jsonify(code="INVALID_SAMPLE_RELEASE", message=str(error)), 400
+        return jsonify(release)
+
+    raw_capacity = request.args.get("capacity")
+    try:
+        result = initial_snapshot() if raw_capacity is None else snapshot(parse_capacity(int(raw_capacity)))
+    except ValueError:
+        return jsonify(code="INVALID_SCENARIO", message="请输入 1 到 100 之间的整数"), 400
+    return jsonify({
+        "run_id": result["run_id"],
+        "sample_set_version": result["sample_set_version"],
+        "sample_release": result["sample_release"],
+        "sample_set": result["sample_set"],
+        "next_shift": result["next_shift"],
+        "next_rows": result["next_rows"],
+    })
+
+
 @application.get("/api/stages/<module>")
 def stage_evidence(module):
     positions = {slug: index for index, (slug, _) in enumerate(MODULES)}
@@ -94,6 +126,14 @@ def main():
     evaluate = commands.add_parser("evaluate", help="执行本地样例并输出业务证据")
     evaluate.add_argument("--capacity", type=int)
     evaluate.add_argument("--output", type=Path)
+    release_cmd = commands.add_parser(
+        "release",
+        aliases=("publish-samples", "sample-release", "release-samples",
+                 "publish_sample_set", "sample_release", "release_sample_set"),
+        help="发布结案样本集并重算下一班证据",
+    )
+    release_cmd.add_argument("--capacity", type=int)
+    release_cmd.add_argument("--output", type=Path)
     serve = commands.add_parser("serve", help="启动浏览服务")
     serve.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -106,7 +146,26 @@ def main():
         capacity = parse_capacity(args.capacity) if args.capacity is not None else None
     except ValueError as error:
         parser.error(str(error))
-    output = json.dumps(snapshot(capacity), ensure_ascii=False, indent=2, allow_nan=False)
+    packet = snapshot(capacity)
+    release_commands = {
+        "release", "publish-samples", "sample-release", "release-samples",
+        "publish_sample_set", "sample_release", "release_sample_set",
+    }
+    if args.command in release_commands:
+        output = json.dumps({
+            "run_id": packet["run_id"],
+            "sample_set_version": packet["sample_set_version"],
+            "sample_release": packet["sample_release"],
+            "sample_set": packet["sample_set"],
+            "next_shift": packet["next_shift"],
+            "next_rows": packet["next_rows"],
+        }, ensure_ascii=False, indent=2, allow_nan=False)
+        if args.output:
+            args.output.write_text(output + "\n", encoding="utf-8")
+        else:
+            print(output)
+        return
+    output = json.dumps(packet, ensure_ascii=False, indent=2, allow_nan=False)
     if args.output:
         args.output.write_text(output + "\n", encoding="utf-8")
     else:

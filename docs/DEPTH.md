@@ -30,3 +30,5 @@ AI/ML / 传统ML · 市政占道工单逾期预测与许可复核排班
 | TRAP-44 | 未校准置信度排先后 | 把分类分数当真实概率 | 区间保序校准和分布外拦截 | `src/permitdesk/deadline_classifier/classifier.py` | `tests/test_deadline_classifier.py::test_isotonic_calibration_pooling` |
 | TRAP-53 | 混长短工单改变概率 | 依赖当前推断批统计 | 冻结训练归一化 | `src/permitdesk/deadline_classifier/classifier.py` | `tests/test_deadline_classifier.py::test_inference_is_independent_of_batch` |
 | TRAP-54 | 模型或日历变化 | 沿用老签审凭证 | 依赖签名重新生成 | `src/permitdesk/permit_journal/ledger.py` | `tests/test_permit_journal.py::test_source_model_and_calendar_invalidate_receipt` |
+| TRAP-55 | 矛盾或截面外回执改写标签 | 见到结案标签就覆盖训练集 | 审计截面、双签/首审核对、冲突隔离与辖区待补证；同批输入幂等发版 | `src/permitdesk/sample_release/core.py` | 发布/重放结案样本集验收 |
+| TRAP-56 | 结案后补录字段进入特征 | 合并整份回执或最终字段 | 只取冻结时点特征，回执仅提供结果标签 | `src/permitdesk/sample_release/core.py` `src/permitdesk/sample_release/next_shift.py` | 发布/重算下一班验收 |

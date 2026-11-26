@@ -27,7 +27,10 @@ docker compose up --build -d
 
 ```sh
 docker compose exec -T app python -m permitdesk.delivery evaluate --capacity 3
+docker compose exec -T app python -m permitdesk.delivery release --capacity 8
 docker compose exec -T app pytest -q
 ```
+
+`release` 会按审计截面和正式排班核对结案回执，发布幂等的结案样本集；无洁净证据的辖区返回 `待补证`，并用该样本集重算下一班评分与排班。相同回执批次重跑仍返回同一版本/摘要。HTTP 对应接口为 `GET /api/sample-release?capacity=8`。
 
 数据和模型约定见 [业务契约](docs/SPEC.md)。模块、例外规则与验证入口见 [业务深度](docs/DEPTH.md)。

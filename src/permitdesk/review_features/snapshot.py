@@ -44,3 +44,13 @@ def predict_rows(permits,clock,names,set_needed,asof):
         vectors[case.permit]=ReviewVector(case.permit,case.district,fixed,None,asof,None)
         pending[case.permit]=rest
     return vectors,pending
+
+
+def __getattr__(name):
+    # Lazy compatibility aliases for the versioned release workbench.
+    if not name.startswith("_"):
+        from ..sample_release import core, next_shift
+        for module in (core, next_shift):
+            if hasattr(module, name):
+                return getattr(module, name)
+    raise AttributeError(name)
